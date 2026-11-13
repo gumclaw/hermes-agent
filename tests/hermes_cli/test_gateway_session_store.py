@@ -420,6 +420,44 @@ def test_create_if_missing_titles_a_gateway_created_session(store, monkeypatch):
     assert params["title"] == "Fresh Named" and params["source"] and params["cwd"]
 
 
+def test_create_if_missing_freezes_the_launch_flags_on_the_new_row(store, monkeypatch):
+    """A row created by ``--create-if-missing`` is immediately resumed, and a resume refuses any
+    flag that differs from the row's frozen ``launch_request``. Creating on profile defaults made
+    every ``chat -c <name> --create-if-missing -m … -s …`` launch die before its first turn
+    ("Resume retains gateway session policy; creation overrides are unsupported on resume") with
+    the row already written, so the flags must be the row's birth policy."""
+    db, client = store
+    from hermes_cli import gateway_session_store as gss
+    monkeypatch.setattr(gss, "session_store", lambda: db)
+    launch = {"model": "deepseek/deepseek-v4.1-flash", "provider": "ai-gateway",
+              "skills": ["support-api-event", "gmail-direct-support"], "max_turns": 80}
+    assert gss.create_titled_session("gmail:t_m_1", launch) == "local-new"
+    _method, params = [c for c in client.calls if c[0] == "session.create"][-1]
+    assert params["title"] == "gmail:t_m_1"
+    assert params["model"] == "deepseek/deepseek-v4.1-flash"
+    assert params["provider"] == "ai-gateway"
+    assert params["skills"] == ["support-api-event", "gmail-direct-support"]
+    assert params["max_turns"] == 80
+
+
+def test_created_titled_session_takes_the_same_flags_on_the_following_resume(store, monkeypatch):
+    """End to end: the create's frozen launch is what the resume compares against, so the launch
+    flags the caller passes must be accepted by ``_check_resume_launch`` instead of refused."""
+    db, client = store
+    from hermes_cli import gateway_session_store as gss
+    monkeypatch.setattr(gss, "session_store", lambda: db)
+    launch = {"model": "deepseek/deepseek-v4.1-flash", "provider": "ai-gateway",
+              "skills": ["support-api-event"], "max_turns": 80}
+    gss.create_titled_session("gmail:t_m_2", launch)
+    _method, params = [c for c in client.calls if c[0] == "session.create"][-1]
+    frozen = {key: params[key] for key in gss._LAUNCH_POLICY if key in params}
+    snap = snapshot("local-new")
+    snap["info"]["launch_request"] = frozen
+    gss._check_resume_launch(launch, snap)   # must not raise
+    with pytest.raises(GatewayClientError, match="Resume retains gateway session policy"):
+        gss._check_resume_launch({**launch, "max_turns": 40}, snap)
+
+
 def test_bare_continue_finds_the_last_session_the_cli_created(tmp_path, monkeypatch):
     """Bare ``-c`` (main.py ``_resolve_last_session``) reads main's labels too: a gateway row labelled
     ``local`` that the CLI created is CLI history."""

@@ -552,13 +552,20 @@ def session_store():
     return GatewaySessionStore()
 
 
-def create_titled_session(title):
+def create_titled_session(title, launch=None):
     """``chat -c <title> --create-if-missing`` for the classic CLI: the gateway's ``session.create``
     with ``title`` (it resolves-or-creates under one owner lock), so this process writes no row.
     Main's ``_create_titled_session`` minted the id and wrote the row itself, with no cwd stamp
     (``row_cwd`` ""). Returns the id, or None when the gateway refused (the caller prints main's
-    "could not be created" copy)."""
-    params = _creation_policy({})
+    "could not be created" copy).
+
+    ``launch`` carries this launch's explicit creation flags (``-m``, ``--provider``, ``-s``,
+    ``--max-turns`` …). They must be the row's birth policy: ``--create-if-missing`` hands the new id
+    back as a *resume*, and a resume refuses any flag that differs from the session's frozen
+    ``launch_request`` — so creating on profile defaults made every
+    ``chat -c <name> --create-if-missing -m … -s …`` launch die with "Resume retains gateway session
+    policy; creation overrides are unsupported on resume" after the row was already written."""
+    params = _creation_policy(launch or {})
     params["cwd"] = _launch_cwd()
     params["source"] = "cli"  # main's titled row is `cli` (hermes_cli.main._create_titled_session)
     params["row_cwd"] = ""
